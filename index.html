@@ -1,0 +1,114 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Грядки</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tonconnect/ui@2.0.9/dist/tonconnect-ui.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Balsamiq+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Balsamiq Sans',sans-serif;background:#bfe3df;color:#2f2417;padding:calc(10px + env(safe-area-inset-top)) 10px calc(16px + env(safe-area-inset-bottom));max-width:460px;margin:auto;user-select:none}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+h1{font-size:24px}
+#stats{font-size:18px;font-weight:700}
+#orders{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:10px;background:#f2b632;color:inherit;box-shadow:0 3px 0 #b07d12;cursor:pointer}
+button:disabled{background:#e4ddd0;box-shadow:none;opacity:.7;cursor:default}
+button span{display:block;font-size:28px}
+#board{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;background:#6d9a45;padding:8px;border-radius:18px;margin-bottom:12px;touch-action:none}
+.c{aspect-ratio:1;border-radius:10px;background:#8a5a37;display:flex;align-items:center;justify-content:center;font-size:clamp(24px,8vw,36px)}
+.c.lock{background:#55793a;font-size:18px}
+.c.sel{outline:3px solid #fff;background:#a9744c}
+.row button{flex:1}
+#msg{text-align:center;min-height:22px}
+</style></head><body>
+<header><h1>Грядки</h1><div id="wallet"></div></header>
+<div class="row" id="stats"></div>
+<div id="orders"></div>
+<div id="board"></div>
+<div class="row"><button id="seed">Посадить (1⚡)</button><button id="sell">Продать</button></div>
+<div class="row"><button id="buy">+50⚡ за 0.1 TON</button></div>
+<p id="msg" aria-live="polite">Перетащите одинаковые предметы друг на друга</p>
+<script>
+// Адрес вашего TON-кошелька для покупок. Пусто = покупки выключены.
+const SHOP_ADDRESS='';
+const ITEMS=['🌱','🌿','🥕','🌽','🍅','🍓','🍎','🎃','🍯','🏡'];
+const MAX=50,REGEN=30000,KEY='gryadki-v1';
+const $=id=>document.getElementById(id);
+const tg=window.Telegram?.WebApp;
+tg?.ready();tg?.expand();tg?.disableVerticalSwipes?.();
+
+// -1 = закрытый участок, 0 = пусто, 1..10 = уровень предмета
+const fresh=()=>({b:Array.from({length:36},(_,i)=>i<24?0:-1),coins:0,energy:MAX,t:Date.now(),orders:[2,3,4]});
+let s=fresh(),sel=null,from=null;
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d?.b?.length===36)s=d}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};
+const say=t=>$('msg').textContent=t;
+const price=()=>40*(1+s.b.filter((v,i)=>i>=24&&v>=0).length);
+const reward=l=>5*2**(l-1);
+
+function regen(){
+  const n=Math.floor((Date.now()-s.t)/REGEN);
+  if(n>0){s.energy=Math.max(s.energy,Math.min(MAX,s.energy+n));s.t+=n*REGEN}
+}
+function render(){
+  regen();
+  $('stats').innerHTML=`<span>🪙 ${s.coins}</span><span>⚡ ${s.energy}/${MAX}</span>`;
+  $('board').innerHTML=s.b.map((v,i)=>`<div class="c${v<0?' lock':''}${sel===i?' sel':''}" data-i="${i}">${v<0?'🔒':v?ITEMS[v-1]:''}</div>`).join('');
+  $('orders').innerHTML=s.orders.map((l,i)=>`<button data-o="${i}" ${s.b.includes(l)?'':'disabled'}><span>${ITEMS[l-1]}</span>Сдать +${reward(l)}🪙</button>`).join('');
+  $('sell').disabled=!(sel!==null&&s.b[sel]>0);
+  $('buy').disabled=!(SHOP_ADDRESS&&ton?.connected);
+  save();
+}
+function act(a,z){
+  const x=s.b[a],y=s.b[z];
+  if(y<0){
+    if(s.coins<price())say(`Участок стоит ${price()}🪙`);
+    else{s.coins-=price();s.b[z]=0;say('Участок открыт')}
+    sel=null;
+  }else if(a!==z&&x>0&&x===y&&x<ITEMS.length){
+    s.b[z]=x+1;s.b[a]=0;sel=null;say('Выросло: '+ITEMS[x]);
+    tg?.HapticFeedback?.impactOccurred('medium');
+  }else if(a!==z&&x>0){s.b[z]=x;s.b[a]=y;sel=null}
+  else sel=s.b[z]>0?z:null;
+}
+const cell=e=>document.elementFromPoint(e.clientX,e.clientY)?.closest('.c');
+$('board').onpointerdown=e=>{const c=cell(e);from=c?+c.dataset.i:null};
+addEventListener('pointerup',e=>{
+  if(from===null)return;
+  const c=cell(e);
+  if(c){const z=+c.dataset.i;act(z===from&&sel!==null?sel:from,z);render()}
+  from=null;
+});
+addEventListener('pointercancel',()=>from=null);
+$('seed').onclick=()=>{
+  regen();
+  const free=s.b.flatMap((v,i)=>v===0?[i]:[]);
+  if(!free.length)return say('Нет места: объедините или продайте предметы');
+  if(!s.energy)return say('Энергия восстанавливается: 1 каждые 30 секунд');
+  if(s.energy>=MAX)s.t=Date.now();
+  s.energy--;
+  s.b[free[Math.floor(Math.random()*free.length)]]=Math.random()<.85?1:2;
+  render();
+};
+$('sell').onclick=()=>{const v=s.b[sel];if(v>0){s.coins+=2**(v-1);s.b[sel]=0;sel=null;render()}};
+$('orders').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const i=+b.dataset.o,l=s.orders[i],at=s.b.indexOf(l);if(at<0)return;
+  s.b[at]=0;s.coins+=reward(l);sel=null;
+  s.orders[i]=2+Math.floor(Math.random()*Math.min(7,3+s.coins/200));
+  say('Заказ выполнен');render();
+};
+let ton=null;
+try{
+  ton=new TON_CONNECT_UI.TonConnectUI({manifestUrl:new URL('tonconnect-manifest.json',location.href).href,buttonRootId:'wallet'});
+  ton.onStatusChange(()=>render());
+}catch(e){say('Кошелёк сейчас недоступен, играть можно без него')}
+$('buy').onclick=async()=>{
+  try{
+    await ton.sendTransaction({validUntil:Math.floor(Date.now()/1000)+300,messages:[{address:SHOP_ADDRESS,amount:'100000000'}]});
+    s.energy+=50;say('Энергия начислена');render();
+  }catch(e){say('Оплата не прошла, попробуйте ещё раз')}
+};
+setInterval(()=>{if(from===null)render()},5000);
+render();
+</script></body></html>
